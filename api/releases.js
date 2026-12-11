@@ -1,0 +1,10 @@
+export default async function handler(req,res){
+ if(req.method!=='GET')return res.status(405).json({error:'Method not allowed'});
+ const {SPOTIFY_CLIENT_ID,SPOTIFY_CLIENT_SECRET,SPOTIFY_ARTIST_ID}=process.env;
+ const id=SPOTIFY_ARTIST_ID?.trim();if(!SPOTIFY_CLIENT_ID||!SPOTIFY_CLIENT_SECRET||!id||! /^[a-zA-Z0-9]{22}$/.test(id))return res.status(503).json({error:'Spotify catalog not configured'});
+ try{
+ const tokenResponse=await fetch('https://accounts.spotify.com/api/token',{method:'POST',headers:{Authorization:'Basic '+Buffer.from(SPOTIFY_CLIENT_ID+':'+SPOTIFY_CLIENT_SECRET).toString('base64'),'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=client_credentials',signal:AbortSignal.timeout(8000)});if(!tokenResponse.ok)throw Error('Token failed');const {access_token}=await tokenResponse.json();
+ const headers={Authorization:'Bearer '+access_token};let next='https://api.spotify.com/v1/artists/'+id+'/albums?include_groups=album,single&market=MY&limit=10';const releases=[];const seen=new Set();for(let page=0;next&&page<30;page++){const u=new URL(next);if(u.origin!=='https://api.spotify.com')throw Error('Unexpected upstream URL');const response=await fetch(u,{headers,signal:AbortSignal.timeout(8000)});if(!response.ok)throw Error('Catalog failed');const data=await response.json();for(const a of data.items||[]){if(seen.has(a.id)||!a.artists?.some(x=>x.id===id)||!a.external_urls?.spotify)continue;seen.add(a.id);releases.push({name:a.name,date:a.release_date,url:a.external_urls.spotify,image:a.images?.[0]?.url,source:'spotify'})}next=data.next;}
+ releases.sort((a,b)=>(b.date||'').localeCompare(a.date||''));res.setHeader('Cache-Control','public, s-maxage=1800, stale-while-revalidate=3600');return res.status(200).json({artistUrl:'https://open.spotify.com/artist/'+id,releases});
+ }catch{return res.status(502).json({error:'Spotify catalog temporarily unavailable'})}
+}
